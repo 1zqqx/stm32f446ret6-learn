@@ -1,0 +1,22 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "STM32Cube: Launch ST-Link GDB Server",
+            "type": "stlinkgdbtarget",
+            "request": "launch",
+            "cwd": "${workspaceFolder}",
+            "deviceName": "STM32F446RET6",
+            "deviceCore": "Cortex-M4",
+            "preLaunchTask": "STM32: Build Debug",
+            "runEntry": "main",
+            "imagesAndSymbols": [
+                {
+                    "imageFileName": "${workspaceFolder}/build/Debug/f46ret6-learn-01.elf"
+                }
+            ],
+            "serverInterface": "SWD",
+            "serverVerify": true
+        }
+    ]
+}

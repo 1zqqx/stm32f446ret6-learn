@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ninja --version)",
+      "mcp__claude-vscode__getDiagnostics",
+      "Bash(echo \"=== clangd binaries ===\"; find ~/.local/share/stm32cube/bundles ~/.vscode/extensions -maxdepth 6 -type f -name \"clangd*\" 2>/dev/null | head; echo \"=== system ===\"; ls /usr/bin/clangd* 2>/dev/null; echo \"=== cdb check ===\"; head -c 400 build/Debug/compile_commands.json; echo; grep -c '\"file\"' build/Debug/compile_commands.json)",
+      "Read(//home/good/.vscode/extensions/**)",
+      "Read(//usr/bin/**)",
+      "Bash(ps aux *)"
+    ]
+  }
+}

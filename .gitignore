@@ -1,0 +1,31 @@
+# CubeMX 临时目录
+/mx.scratch/
+
+# CMake / STM32CubeIDE 本地构建
+/build/
+/Debug/
+/Release/
+/cmake-build-*/
+/CMakeUserPresets.json
+/compile_commands.json
+
+# 固件、对象文件和编译分析输出
+*.elf
+*.hex
+*.bin
+*.map
+*.o
+*.obj
+*.su
+*.cyclo
+
+# 编辑器缓存和调试日志
+/.cache/
+/gdbClient_log.txt
+/stlinkgdbserver_log.txt
+
+# 本地工具配置
+/.claude/settings.local.json
+/.aws/
+
+**/*.code-workspace
