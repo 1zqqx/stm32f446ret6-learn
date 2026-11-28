@@ -49,6 +49,7 @@
 
 /* USER CODE BEGIN PV */
 
+static volatile uint8_t g_btn_pressed = 0U;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -56,6 +57,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 /* USER CODE BEGIN PFP */
 
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -67,6 +69,8 @@ static const uint16_t sos_pattern[] = {
 
     200, 200, 200, 200, 200, 1400,  // S & 1400 循环间隔时间
 };
+
+static void button_poll(void);
 /* USER CODE END 0 */
 
 /**
@@ -97,9 +101,6 @@ int main(void) {
     /* Initialize all configured peripherals */
     MX_GPIO_Init();
     /* USER CODE BEGIN 2 */
-    GPIO_PinState last_button_sample = GPIO_PIN_SET;
-    GPIO_PinState stable_button_state = GPIO_PIN_SET;
-    uint32_t button_changed_at = HAL_GetTick();
     /* USER CODE END 2 */
 
     /* Infinite loop */
@@ -109,45 +110,9 @@ int main(void) {
 
         /* USER CODE BEGIN 3 */
 
-        /**
-         * 1. 无消抖的轮询版
-         * 按下按钮时 实际上看不到 LED 灯的快速亮灭 持续按按钮时 比 松下按钮的亮度 略低
-         * 但是 按钮松手后 会出现 亮灭的 随机情况
-         */
-        // if (HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin) == GPIO_PIN_RESET) {
-        //     // 按键 低 有效 因此是 GPIO_PIN_RESET
-        //     HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-        // }
-
-        /**
-         * 2. 延时消抖 不推荐
-         * 按下按钮 LED 亮暗 翻转 松手后的结果是不确定的
-         */
-        // if (HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin) == GPIO_PIN_RESET) {
-        //     HAL_Delay(25);
-        //     if (HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin) == GPIO_PIN_RESET) {
-        //         HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-        //     }
-        // }
-
-        /**
-         * 3. 非阻塞消抖：采样值持续 25 ms 后才确认状态变化。
-         * 轮询本质是 CPU 主动反复询问，缺点是 浪费 CPU 响应 延迟 无法低功耗 CPU 一致在空转
-         */
-        const GPIO_PinState sample = HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin);
-        const uint32_t now = HAL_GetTick();
-        if (sample != last_button_sample) {
-            last_button_sample = sample;
-            button_changed_at = now;
-        }
-        if (sample != stable_button_state && (now - button_changed_at) >= 25U) {
-            stable_button_state = sample;
-            if (stable_button_state == GPIO_PIN_RESET) {
-                HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-            }
-        }
-
         // ---------- interrupt ----------
+        // 处理中断处理函数中改变的 g_btn_pressed 值
+        button_poll();
     }
     /* USER CODE END 3 */
 }
@@ -210,7 +175,7 @@ static void MX_GPIO_Init(void) {
 
     /* Configure GPIO pin : BUTTON_Pin */
     GPIO_InitStruct.Pin = BUTTON_Pin;
-    GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+    GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
     GPIO_InitStruct.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(BUTTON_GPIO_Port, &GPIO_InitStruct);
 
@@ -221,6 +186,10 @@ static void MX_GPIO_Init(void) {
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(LED_GPIO_Port, &GPIO_InitStruct);
 
+    /* EXTI interrupt init */
+    HAL_NVIC_SetPriority(EXTI15_10_IRQn, 5, 0);
+    HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
+
     /* USER CODE BEGIN MX_GPIO_Init_2 */
 
     /* USER CODE END MX_GPIO_Init_2 */
@@ -228,6 +197,59 @@ static void MX_GPIO_Init(void) {
 
 /* USER CODE BEGIN 4 */
 
+/**
+ * 中断触发时 调用的 中断处理函数 不宜放复杂处理逻辑
+ * @override __weak void HAL_GPIO_EXTI_Callback();
+ */
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin) {
+    if (GPIO_Pin == BUTTON_Pin) {
+        g_btn_pressed = 1U; /* 只置标志，不做耗时操作 */
+    }
+}
+
+static void button_poll(void) {
+    static uint8_t tracking = 0U;
+    static uint8_t press_confirmed = 0U;
+    /* 对于 BUTTON 来说, RESET 表示按下; SET 表示没有按下 */
+    static GPIO_PinState last_btn_sample = GPIO_PIN_SET;
+    static uint32_t btn_changed_at = 0U;
+
+    const uint8_t starting = (tracking == 0U);
+    if (starting) {
+        if (g_btn_pressed == 0U) {
+            return;
+        }
+
+        /* 取走待处理标志，随后恢复原来的中断屏蔽状态。 */
+        const uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        g_btn_pressed = 0U;
+        // __enable_irq();
+        __set_PRIMASK(primask);  // ?
+        tracking = 1U;
+    }
+
+    const GPIO_PinState sample = HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin);
+    const uint32_t now = HAL_GetTick();
+
+    if (starting || sample != last_btn_sample) {
+        last_btn_sample = sample;
+        btn_changed_at = now;
+    }
+
+    if ((now - btn_changed_at) < 25U) return;
+
+    if (sample == GPIO_PIN_SET) {
+        /* 高电平稳定，确认松手或取消一次毛刺触发。 */
+        press_confirmed = 0U;
+        tracking = 0U;
+    }
+    else if (press_confirmed == 0U) {
+        /* 低电平稳定，这次按下只翻转一次。 */
+        press_confirmed = 1U;
+        HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    }
+}
 /* USER CODE END 4 */
 
 /**
