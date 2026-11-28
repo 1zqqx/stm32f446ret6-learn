@@ -25,6 +25,9 @@
 #include <stddef.h> /* size_t */
 #include <stdint.h> /* uint16_t（HAL 也会间接包含，显式写出更清楚） */
 
+#include "stm32f4xx_hal.h"
+#include "stm32f4xx_hal_gpio.h"
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -94,26 +97,57 @@ int main(void) {
     /* Initialize all configured peripherals */
     MX_GPIO_Init();
     /* USER CODE BEGIN 2 */
-
+    GPIO_PinState last_button_sample = GPIO_PIN_SET;
+    GPIO_PinState stable_button_state = GPIO_PIN_SET;
+    uint32_t button_changed_at = HAL_GetTick();
     /* USER CODE END 2 */
 
     /* Infinite loop */
     /* USER CODE BEGIN WHILE */
-    GPIO_PinState led_gpio_stat = GPIO_PIN_RESET;
     while (1) {
         /* USER CODE END WHILE */
 
         /* USER CODE BEGIN 3 */
-        for (size_t i = 0; i < sizeof(sos_pattern) / sizeof(sos_pattern[0]); i += 2) {
-            uint16_t turn_on = sos_pattern[i], turn_off = sos_pattern[i + 1];
-            led_gpio_stat = GPIO_PIN_SET;
-            HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, led_gpio_stat);
-            HAL_Delay(turn_on);  // 打开的时间间隔
 
-            led_gpio_stat = GPIO_PIN_RESET;
-            HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, led_gpio_stat);
-            HAL_Delay(turn_off);  // 灭灯的时间间隔
+        /**
+         * 1. 无消抖的轮询版
+         * 按下按钮时 实际上看不到 LED 灯的快速亮灭 持续按按钮时 比 松下按钮的亮度 略低
+         * 但是 按钮松手后 会出现 亮灭的 随机情况
+         */
+        // if (HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin) == GPIO_PIN_RESET) {
+        //     // 按键 低 有效 因此是 GPIO_PIN_RESET
+        //     HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+        // }
+
+        /**
+         * 2. 延时消抖 不推荐
+         * 按下按钮 LED 亮暗 翻转 松手后的结果是不确定的
+         */
+        // if (HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin) == GPIO_PIN_RESET) {
+        //     HAL_Delay(25);
+        //     if (HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin) == GPIO_PIN_RESET) {
+        //         HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+        //     }
+        // }
+
+        /**
+         * 3. 非阻塞消抖：采样值持续 25 ms 后才确认状态变化。
+         * 轮询本质是 CPU 主动反复询问，缺点是 浪费 CPU 响应 延迟 无法低功耗 CPU 一致在空转
+         */
+        const GPIO_PinState sample = HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin);
+        const uint32_t now = HAL_GetTick();
+        if (sample != last_button_sample) {
+            last_button_sample = sample;
+            button_changed_at = now;
         }
+        if (sample != stable_button_state && (now - button_changed_at) >= 25U) {
+            stable_button_state = sample;
+            if (stable_button_state == GPIO_PIN_RESET) {
+                HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+            }
+        }
+
+        // ---------- interrupt ----------
     }
     /* USER CODE END 3 */
 }
@@ -168,10 +202,17 @@ static void MX_GPIO_Init(void) {
     /* USER CODE END MX_GPIO_Init_1 */
 
     /* GPIO Ports Clock Enable */
+    __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOA_CLK_ENABLE();
 
     /*Configure GPIO pin Output Level */
     HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET);
+
+    /* Configure GPIO pin : BUTTON_Pin */
+    GPIO_InitStruct.Pin = BUTTON_Pin;
+    GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(BUTTON_GPIO_Port, &GPIO_InitStruct);
 
     /*Configure GPIO pin : LED_Pin */
     GPIO_InitStruct.Pin = LED_Pin;
